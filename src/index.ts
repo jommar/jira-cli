@@ -1,0 +1,13 @@
+export { JiraClient, describeError } from './jira-client.js';
+export type { JiraConfig } from './config.js';
+export { loadConfig } from './config.js';
+export type {
+  JiraUser,
+  JiraIssue,
+  SearchResult,
+  JiraTransition,
+  JiraComment,
+  IssueLinkType,
+} from './jira-client.js';
+export { DEV_FIELDS, toSlimIssue, toSlimComment, toSlimAttachment, adfToText } from './slim.js';
+export type { SlimIssue, SlimComment, SlimAttachment } from './slim.js';
