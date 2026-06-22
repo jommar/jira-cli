@@ -1,4 +1,5 @@
-import 'dotenv/config';
+import { config } from 'dotenv';
+config({ override: true });
 
 export interface JiraConfig {
   baseUrl: string;

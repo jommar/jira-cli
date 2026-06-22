@@ -9,15 +9,17 @@ cd jira-cli
 npm install
 ```
 
-Configure `.env` (Atlassian Cloud uses Basic auth — `email:api-token`):
+Configure `.env` (Atlassian Cloud uses Basic auth — `email:api-token`; GitHub uses a personal access token):
 
 ```
 JIRA_BASE_URL=https://pathwise.atlassian.net
 JIRA_EMAIL=you@pathwisek12.com
 JIRA_TOKEN=<atlassian-api-token>
+GH_TOKEN=your-github-token
 ```
 
-Create an API token at <https://id.atlassian.com/manage-profile/security/api-tokens>.
+- **Jira**: Create an API token at <https://id.atlassian.com/manage-profile/security/api-tokens>.
+- **GitHub**: Create a personal access token (classic, with `repo` scope) at <https://github.com/settings/tokens>.
 `.env` is gitignored — never commit it.
 
 ## Verify credentials
@@ -35,7 +37,9 @@ npm run cli -- get TRIPS-1267              # slim shape (default) — ~95% small
 npm run cli -- get TRIPS-1267 --raw        # full Jira payload
 npm run cli -- search "project = TRIPS AND status = 'In Progress'" 10
 npm run cli -- search "project = TRIPS" --all   # follow pagination, all matches
+npm run cli -- search "project = TRIPS" --with-prs   # also fetch associated GitHub PRs
 npm run cli -- comment TRIPS-1267 "Deployed to UAT"
+npm run cli -- prs TRIPS-1267              # search GitHub for PRs matching the issue
 npm run cli -- assign TRIPS-1267           # assign to you (or: <accountId> | none)
 npm run cli -- linktypes                   # list link type names
 npm run cli -- link TRIPS-1267 Blocks TRIPS-1290
@@ -60,12 +64,16 @@ client can return a compact shape — typically a **~95% size reduction** (e.g. 
 ## Library
 
 ```ts
-import { JiraClient } from './src/index.js';
+import { JiraClient, GitHubClient, describeGitHubError } from './src/index.js';
 
 const jira = new JiraClient();
 const issue = await jira.getIssue('TRIPS-1267');
 const { issues } = await jira.search('project = TRIPS ORDER BY created DESC', { maxResults: 20 });
 await jira.createIssue({ projectKey: 'TRIPS', issueType: 'Task', summary: 'New task', description: 'Details' });
+
+const gh = new GitHubClient();
+const prs = await gh.searchPrs('TRIPS-1267');
+console.log(`${prs.length} PR(s) found`);
 ```
 
 ## API surface (`JiraClient`)
@@ -89,6 +97,29 @@ await jira.createIssue({ projectKey: 'TRIPS', issueType: 'Task', summary: 'New t
 | `linkIssues(input)` | Link two issues (e.g. Blocks/Relates), optional comment |
 | `listTransitions(key)` | Available status transitions |
 | `transitionIssue(key, id, opts?)` | Move to a new status (optional comment/fields) |
+
+## API surface (`GitHubClient`)
+
+| Method | Description |
+| --- | --- |
+| `searchPrs(issueKey)` | Search all TransActComm repos for open PRs matching the issue key (title or body) |
+| `findPrsForIssueKeys(keys)` | Batched PR search for multiple issue keys (max 20); returns a `Map<key, PrInfo[]>` |
+
+### Exported types
+
+| Type | Description |
+| --- | --- |
+| `PrInfo` / `PrSearchResult` | `{ number, title, state, repo, author, createdAt, htmlUrl }` |
+| `describeGitHubError(err)` | Format a GitHub API error into a readable message |
+
+## Tests
+
+```bash
+npm run test              # run all tests (vitest)
+npm run test:watch        # watch mode
+```
+
+Covers `GitHubClient`, `describeGitHubError`, and error helpers — 27 tests.
 
 ## Robustness
 

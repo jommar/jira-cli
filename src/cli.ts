@@ -1,4 +1,7 @@
+import { isAxiosError } from 'axios';
 import { JiraClient, describeError } from './jira-client.js';
+import { GitHubClient, describeGitHubError } from './github-client.js';
+import type { PrSearchResult } from './github-client.js';
 
 const USAGE = `jira-cli — minimal Jira CLI for pathwise.atlassian.net
 
@@ -14,9 +17,10 @@ READ
       comments, …) — ~95% smaller than raw. Pass --raw for the full Jira payload.
         get <ISSUE-KEY> <field,field,...> --raw   restrict raw output to specific fields
 
-  search "<JQL>" [maxResults] [--all]
+  search "<JQL>" [maxResults] [--all] [--with-prs]
       Run a JQL query (default 50, max 100 per page). Prints "KEY  summary" per row.
       --all follows pagination and returns every match (ignores maxResults).
+      --with-prs also fetches associated GitHub PRs for each result.
 
   transitions <ISSUE-KEY>
       List the status transitions available from the issue's current status (id + name).
@@ -24,6 +28,10 @@ READ
 
   linktypes
       List available issue link type names (e.g. Blocks, Relates) for the 'link' command.
+
+  prs <ISSUE-KEY>
+      Search TransActComm GitHub repos (TravelTracker, Portage-backend,
+      Portage-frontend) for open PRs matching the issue key in title or body.
 
 WRITE
   comment <ISSUE-KEY> "<text>"
@@ -85,17 +93,44 @@ async function main() {
     }
     case 'search': {
       const all = args.includes('--all');
-      const [jql, max] = args.filter((a) => a !== '--all');
-      if (!jql) throw new Error('Usage: search "<JQL>" [maxResults] [--all]');
+      const withPrs = args.includes('--with-prs');
+      const [jql, max] = args.filter((a) => a !== '--all' && a !== '--with-prs');
+      if (!jql) throw new Error('Usage: search "<JQL>" [maxResults] [--all] [--with-prs]');
+      let issues: { key: string; fields: { summary?: unknown } }[];
+      let more = '';
       if (all) {
-        const issues = await jira.searchAll(jql, { fields: ['summary'] });
+        issues = await jira.searchAll(jql, { fields: ['summary'] });
         console.log(`${issues.length} issue(s) (all pages):`);
-        for (const i of issues) console.log(`  ${i.key}  ${(i.fields.summary as string) ?? ''}`);
       } else {
         const res = await jira.search(jql, { maxResults: max ? Number(max) : undefined });
-        const more = res.isLast === false ? ' (more available — add --all)' : '';
-        console.log(`${res.issues.length} issue(s)${more}:`);
-        for (const i of res.issues) console.log(`  ${i.key}  ${(i.fields.summary as string) ?? ''}`);
+        issues = res.issues;
+        more = res.isLast === false ? ' (more available — add --all)' : '';
+        console.log(`${issues.length} issue(s)${more}:`);
+      }
+      // Optionally fetch associated PRs
+      let prMap: Map<string, PrSearchResult[]> | undefined;
+      if (withPrs && issues.length > 0) {
+        try {
+          const keys = issues.map((i) => i.key);
+          const gh = new GitHubClient();
+          prMap = await gh.findPrsForIssueKeys(keys);
+        } catch (err) {
+          console.error(`PR lookup unavailable: ${describeGitHubError(err)}\n`);
+          // continue without PR data
+        }
+      }
+      for (const i of issues) {
+        console.log(`  ${i.key}  ${(i.fields.summary as string) ?? ''}`);
+        if (prMap) {
+          const prs = prMap.get(i.key);
+          if (prs && prs.length > 0) {
+            for (const pr of prs) {
+              console.log(`    → ${pr.repo}  #${pr.number}  (${pr.author} — ${pr.state})`);
+            }
+          } else {
+            console.log(`    → No PRs found`);
+          }
+        }
       }
       break;
     }
@@ -125,6 +160,34 @@ async function main() {
     case 'linktypes': {
       const types = await jira.listIssueLinkTypes();
       for (const t of types) console.log(`  ${t.name}  (inward: "${t.inward}", outward: "${t.outward}")`);
+      break;
+    }
+    case 'prs': {
+      const [key] = args;
+      if (!key) throw new Error('Usage: prs <ISSUE-KEY>');
+      const gh = new GitHubClient();
+      const keyUpper = key.toUpperCase();
+      console.log(`Searching TransActComm repos for PRs matching ${keyUpper}...\n`);
+      const results = await gh.searchPrs(keyUpper);
+      if (results.length === 0) {
+        console.log(`No PRs found matching ${keyUpper} across TransActComm repos.`);
+        break;
+      }
+      // Group by repo for display
+      const byRepo = new Map<string, PrSearchResult[]>();
+      for (const pr of results) {
+        const group = byRepo.get(pr.repo) ?? [];
+        group.push(pr);
+        byRepo.set(pr.repo, group);
+      }
+      for (const [repo, prs] of byRepo) {
+        console.log(repo);
+        for (const pr of prs) {
+          console.log(`  #${pr.number}  ${pr.title}  (${pr.author} — ${pr.state})`);
+        }
+        console.log();
+      }
+      console.log(`${results.length} PR(s) found across ${byRepo.size} repo(s)`);
       break;
     }
     case 'assign': {
@@ -158,6 +221,15 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(describeError(err));
+  console.error(describeApiError(err));
   process.exitCode = 1;
 });
+
+/** Unified error formatter — detects GitHub vs Jira vs generic errors and formats accordingly. */
+function describeApiError(err: unknown): string {
+  if (isAxiosError(err)) {
+    const url = err.config?.baseURL ?? '';
+    if (url.includes('api.github.com')) return describeGitHubError(err);
+  }
+  return describeError(err);
+}

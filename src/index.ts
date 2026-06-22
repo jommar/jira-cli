@@ -1,4 +1,5 @@
 export { JiraClient, describeError } from './jira-client.js';
+export { GitHubClient, describeGitHubError } from './github-client.js';
 export type { JiraConfig } from './config.js';
 export { loadConfig } from './config.js';
 export type {
@@ -9,5 +10,6 @@ export type {
   JiraComment,
   IssueLinkType,
 } from './jira-client.js';
+export type { PrInfo, PrSearchResult } from './github-client.js';
 export { DEV_FIELDS, toSlimIssue, toSlimComment, toSlimAttachment, adfToText } from './slim.js';
 export type { SlimIssue, SlimComment, SlimAttachment } from './slim.js';
