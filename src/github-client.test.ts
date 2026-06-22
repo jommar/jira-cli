@@ -125,6 +125,11 @@ describe('GitHubClient', () => {
           data: { total_count: 0, items: [] },
         });
 
+      // Mock review status for the two unique PRs
+      http.get
+        .mockResolvedValueOnce({ data: [{ state: 'APPROVED' }] })
+        .mockResolvedValueOnce({ data: [{ state: 'CHANGES_REQUESTED' }] });
+
       const client = new GitHubClient();
       const results = await client.searchPrs('TRIPS-42');
 
@@ -133,12 +138,14 @@ describe('GitHubClient', () => {
       expect(results[0].repo).toBe('TransActComm/Portage-backend');
       expect(results[0].number).toBe(42);
       expect(results[0].state).toBe('merged');
+      expect(results[0].reviewStatus).toBe('APPROVED');
       expect(results[1].repo).toBe('TransActComm/TravelTracker');
       expect(results[1].number).toBe(101);
       expect(results[1].state).toBe('open');
+      expect(results[1].reviewStatus).toBe('CHANGES_REQUESTED');
 
-      // Each repo gets its own request
-      expect(http.get).toHaveBeenCalledTimes(3);
+      // 3 search calls + 2 review calls
+      expect(http.get).toHaveBeenCalledTimes(5);
       expect(http.get).toHaveBeenCalledWith('/search/issues', {
         params: expect.objectContaining({
           q: expect.stringContaining('repo:TransActComm/TravelTracker'),
@@ -163,9 +170,12 @@ describe('GitHubClient', () => {
         .mockResolvedValueOnce({ data: { total_count: 1, items: [prItem] } })
         .mockResolvedValueOnce({ data: { total_count: 0, items: [] } });
 
+      http.get.mockResolvedValueOnce({ data: [{ state: 'APPROVED' }] });
+
       const client = new GitHubClient();
       const results = await client.searchPrs('TRIPS-42');
       expect(results).toHaveLength(1);
+      expect(results[0].reviewStatus).toBe('APPROVED');
     });
 
     it('handles single-repo failure and continues with other repos', async () => {
@@ -195,12 +205,16 @@ describe('GitHubClient', () => {
           data: { total_count: 0, items: [] },
         });
 
+      // Mock review status for the surviving PR
+      http.get.mockResolvedValueOnce({ data: [{ state: 'APPROVED' }] });
+
       const warnSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const client = new GitHubClient();
       const results = await client.searchPrs('TRIPS-42');
 
       expect(results).toHaveLength(1);
       expect(results[0].repo).toBe('TransActComm/TravelTracker');
+      expect(results[0].reviewStatus).toBe('APPROVED');
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Warning: search failed for'));
       warnSpy.mockRestore();
     });
@@ -254,10 +268,15 @@ describe('GitHubClient', () => {
         },
       });
 
+      // Mock review status for the two PRs
+      http.get
+        .mockResolvedValueOnce({ data: [{ state: 'APPROVED' }] })
+        .mockResolvedValueOnce({ data: [{ state: 'COMMENTED' }] });
+
       const client = new GitHubClient();
       const result = await client.findPrsForIssueKeys(['TRIPS-1267', 'TRIPS-1262', 'TRIPS-9999']);
 
-      expect(http.get).toHaveBeenCalledTimes(1);
+      expect(http.get).toHaveBeenCalledTimes(3);
       expect(http.get).toHaveBeenCalledWith('/search/issues', {
         params: expect.objectContaining({
           q: expect.stringContaining('(TRIPS-1267 OR TRIPS-1262 OR TRIPS-9999)'),
@@ -267,10 +286,12 @@ describe('GitHubClient', () => {
       expect(result.has('TRIPS-1267')).toBe(true);
       expect(result.get('TRIPS-1267')).toHaveLength(1);
       expect(result.get('TRIPS-1267')![0].number).toBe(42);
+      expect(result.get('TRIPS-1267')![0].reviewStatus).toBe('APPROVED');
 
       expect(result.has('TRIPS-1262')).toBe(true);
       expect(result.get('TRIPS-1262')).toHaveLength(1);
       expect(result.get('TRIPS-1262')![0].number).toBe(43);
+      expect(result.get('TRIPS-1262')![0].reviewStatus).toBe('COMMENTED');
 
       // No PR matched TRIPS-9999
       expect(result.has('TRIPS-9999')).toBe(false);
@@ -314,9 +335,12 @@ describe('GitHubClient', () => {
         },
       });
 
+      http.get.mockResolvedValueOnce({ data: [{ state: 'APPROVED' }] });
+
       const client = new GitHubClient();
       const result = await client.findPrsForIssueKeys(['TRIPS-1267']);
       expect(result.get('TRIPS-1267')).toHaveLength(1);
+      expect(result.get('TRIPS-1267')![0].reviewStatus).toBe('APPROVED');
     });
 
     it('matches issue keys in PR body when title does not contain the key', async () => {
@@ -339,10 +363,13 @@ describe('GitHubClient', () => {
         },
       });
 
+      http.get.mockResolvedValueOnce({ data: [{ state: 'REVIEW_REQUIRED' }] });
+
       const client = new GitHubClient();
       const result = await client.findPrsForIssueKeys(['TRIPS-5678']);
       expect(result.get('TRIPS-5678')).toHaveLength(1);
       expect(result.get('TRIPS-5678')![0].number).toBe(200);
+      expect(result.get('TRIPS-5678')![0].reviewStatus).toBe('REVIEW_REQUIRED');
     });
   });
 
@@ -353,9 +380,12 @@ describe('GitHubClient', () => {
         .mockResolvedValueOnce({ data: { total_count: 0, items: [] } })
         .mockResolvedValueOnce({ data: { total_count: 0, items: [] } });
 
+      http.get.mockResolvedValueOnce({ data: [{ state: 'APPROVED' }] });
+
       const client = new GitHubClient();
       const results = await client.searchPrs('TRIPS-1');
       expect(results[0].state).toBe('open');
+      expect(results[0].reviewStatus).toBe('APPROVED');
     });
 
     it('maps closed without merge to "closed"', async () => {
@@ -364,9 +394,12 @@ describe('GitHubClient', () => {
         .mockResolvedValueOnce({ data: { total_count: 0, items: [] } })
         .mockResolvedValueOnce({ data: { total_count: 0, items: [] } });
 
+      http.get.mockResolvedValueOnce({ data: [{ state: 'CHANGES_REQUESTED' }] });
+
       const client = new GitHubClient();
       const results = await client.searchPrs('TRIPS-1');
       expect(results[0].state).toBe('closed');
+      expect(results[0].reviewStatus).toBe('CHANGES_REQUESTED');
     });
 
     it('maps closed with merge to "merged"', async () => {
@@ -375,9 +408,12 @@ describe('GitHubClient', () => {
         .mockResolvedValueOnce({ data: { total_count: 0, items: [] } })
         .mockResolvedValueOnce({ data: { total_count: 0, items: [] } });
 
+      http.get.mockResolvedValueOnce({ data: [{ state: 'APPROVED' }] });
+
       const client = new GitHubClient();
       const results = await client.searchPrs('TRIPS-1');
       expect(results[0].state).toBe('merged');
+      expect(results[0].reviewStatus).toBe('APPROVED');
     });
 
     it('handles missing user gracefully', async () => {
@@ -386,9 +422,12 @@ describe('GitHubClient', () => {
         .mockResolvedValueOnce({ data: { total_count: 0, items: [] } })
         .mockResolvedValueOnce({ data: { total_count: 0, items: [] } });
 
+      http.get.mockResolvedValueOnce({ data: [{ state: 'COMMENTED' }] });
+
       const client = new GitHubClient();
       const results = await client.searchPrs('TRIPS-1');
       expect(results[0].author).toBe('unknown');
+      expect(results[0].reviewStatus).toBe('COMMENTED');
     });
   });
 
@@ -402,6 +441,7 @@ describe('GitHubClient', () => {
         author: 'dev',
         createdAt: '2025-01-01T00:00:00Z',
         htmlUrl: 'https://github.com/owner/name/pull/42',
+        reviewStatus: 'APPROVED',
       };
       expect(pr.number).toBeTypeOf('number');
       expect(pr.title).toBeTypeOf('string');
@@ -410,6 +450,7 @@ describe('GitHubClient', () => {
       expect(pr.author).toBeTypeOf('string');
       expect(pr.createdAt).toBeTypeOf('string');
       expect(pr.htmlUrl).toMatch(/^https:\/\/github\.com\//);
+      expect(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED', 'COMMENTED']).toContain(pr.reviewStatus);
     });
   });
 });

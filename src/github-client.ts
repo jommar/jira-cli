@@ -12,6 +12,7 @@ export interface PrInfo {
   author: string;
   createdAt: string;
   htmlUrl: string;
+  reviewStatus: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | 'COMMENTED';
 }
 
 export type PrSearchResult = PrInfo;
@@ -98,11 +99,31 @@ export class GitHubClient {
     );
 
     const flat = settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
-    return this.deduplicate(flat).sort((a, b) => {
+    const deduped = this.deduplicate(flat).sort((a, b) => {
       if (a.repo < b.repo) return -1;
       if (a.repo > b.repo) return 1;
       return a.number - b.number;
     });
+
+    // Fetch review status for each PR in parallel
+    const statuses = await Promise.allSettled(
+      deduped.map(async (pr) => {
+        const reviewStatus = await this.getReviewStatus(pr.repo, pr.number);
+        return { htmlUrl: pr.htmlUrl, reviewStatus };
+      }),
+    );
+
+    const statusMap = new Map<string, PrInfo['reviewStatus']>();
+    for (const result of statuses) {
+      if (result.status === 'fulfilled') {
+        statusMap.set(result.value.htmlUrl, result.value.reviewStatus);
+      }
+    }
+
+    return deduped.map((pr) => ({
+      ...pr,
+      reviewStatus: statusMap.get(pr.htmlUrl) ?? 'REVIEW_REQUIRED',
+    }));
   }
 
   /**
@@ -176,6 +197,36 @@ export class GitHubClient {
       });
     }
 
+    // Fetch review status for each unique PR in parallel
+    const uniquePrMap = new Map<string, { repo: string; number: number }>();
+    for (const [, prs] of grouped) {
+      for (const pr of prs) {
+        if (!uniquePrMap.has(pr.htmlUrl)) {
+          uniquePrMap.set(pr.htmlUrl, { repo: pr.repo, number: pr.number });
+        }
+      }
+    }
+
+    const statuses = await Promise.allSettled(
+      [...uniquePrMap.entries()].map(async ([htmlUrl, { repo, number }]) => {
+        const reviewStatus = await this.getReviewStatus(repo, number);
+        return { htmlUrl, reviewStatus };
+      }),
+    );
+
+    const statusMap = new Map<string, PrInfo['reviewStatus']>();
+    for (const result of statuses) {
+      if (result.status === 'fulfilled') {
+        statusMap.set(result.value.htmlUrl, result.value.reviewStatus);
+      }
+    }
+
+    for (const [, prs] of grouped) {
+      for (const pr of prs) {
+        pr.reviewStatus = statusMap.get(pr.htmlUrl) ?? 'REVIEW_REQUIRED';
+      }
+    }
+
     return grouped;
   }
 
@@ -188,12 +239,29 @@ export class GitHubClient {
       author: item.user?.login ?? 'unknown',
       createdAt: item.created_at,
       htmlUrl: item.html_url,
+      reviewStatus: 'REVIEW_REQUIRED',
     }));
   }
 
   /** Extract "owner/name" from a GitHub API repository URL. */
   private extractRepo(url: string): string {
     return url.replace('https://api.github.com/repos/', '');
+  }
+
+  /** Fetch review status for a single PR via the GitHub Reviews API. */
+  private async getReviewStatus(repo: string, prNumber: number): Promise<PrInfo['reviewStatus']> {
+    const { data } = await this.http.get<any[]>(`/repos/${repo}/pulls/${prNumber}/reviews`);
+    // Determine status: APPROVED beats everything, CHANGES_REQUESTED beats COMMENTED
+    let hasChangesRequested = false;
+    let hasCommented = false;
+    for (const review of data) {
+      if (review.state === 'APPROVED') return 'APPROVED';
+      if (review.state === 'CHANGES_REQUESTED') hasChangesRequested = true;
+      if (review.state === 'COMMENTED') hasCommented = true;
+    }
+    if (hasChangesRequested) return 'CHANGES_REQUESTED';
+    if (hasCommented) return 'COMMENTED';
+    return 'REVIEW_REQUIRED';
   }
 
   /** Deduplicate by html_url (same PR can't appear in two repos). */

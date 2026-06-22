@@ -125,7 +125,7 @@ async function main() {
           const prs = prMap.get(i.key);
           if (prs && prs.length > 0) {
             for (const pr of prs) {
-              console.log(`    → ${pr.repo}  #${pr.number}  (${pr.author} — ${pr.state})`);
+              console.log(`    → ${pr.repo}  #${pr.number}  (${pr.author} — ${pr.state} — ${pr.reviewStatus})`);
             }
           } else {
             console.log(`    → No PRs found`);
@@ -183,7 +183,7 @@ async function main() {
       for (const [repo, prs] of byRepo) {
         console.log(repo);
         for (const pr of prs) {
-          console.log(`  #${pr.number}  ${pr.title}  (${pr.author} — ${pr.state})`);
+          console.log(`  #${pr.number}  ${pr.title}  (${pr.author} — ${pr.state} — ${pr.reviewStatus})`);
         }
         console.log();
       }
